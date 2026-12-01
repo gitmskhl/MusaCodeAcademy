@@ -4,7 +4,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 import pytest_asyncio
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
@@ -47,6 +47,9 @@ async def setup_homework(db, admin_headers, course_factory):
     await db.flush()
     tasks = [Task(step_id=item.id) for item in (step, fourth_step, last_step)]
     db.add_all(tasks)
+    await db.flush()
+    db.add(Submission(user_id=student.id, task_id=tasks[0].id,
+                      status=SubmissionStatus.ACCEPTED, source_code="pass"))
     await db.commit()
     return {"user_id": student.id, "actor_id": actor_id, "previous_id": previous.id,
             "third_id": third.id, "fourth_id": fourth.id, "last_id": fifth.id, "step_id": step.id,
@@ -130,9 +133,10 @@ async def test_next_section_then_end_of_course(db, setup_homework):
     data = setup_homework
     previous = await db.get(Homework, data["previous_id"])
     previous.url = f'/{data["slug"]}/lessons/{data["fourth_id"]}/steps'
-    await db.commit()
+    await accept(db, data["user_id"], data["task_ids"][1])
     result = await generate_due_homework(db, user_id=data["user_id"], now=NOW)
     assert result.url == f'/{data["slug"]}/lessons/{data["last_id"]}/steps'
+    await accept(db, data["user_id"], data["task_ids"][2])
     assert await generate_due_homework(db, user_id=data["user_id"], now=NOW + timedelta(days=8)) is None
     assert await db.scalar(select(func.count()).select_from(Homework)) == 2
 
@@ -250,6 +254,104 @@ async def accept(db, user_id, task_id, status=SubmissionStatus.ACCEPTED):
     await db.commit()
 
 
+@pytest.mark.parametrize("target", ["lesson", "step"])
+@pytest.mark.parametrize("status", [None, SubmissionStatus.WRONG_ANSWER, SubmissionStatus.RUNNING, SubmissionStatus.PENDING])
+async def test_overdue_incomplete_homework_stays_unchanged(db, setup_homework, target, status):
+    data = setup_homework
+    previous = await db.get(Homework, data["previous_id"])
+    previous.comment = "Дорешать все задачи"
+    if target == "step":
+        previous.url = f'/{data["slug"]}/steps/{data["step_id"]}?x=1#editor'
+    step = Step(lesson_id=data["third_id"], title="Нерешённая задача", order=2, content={})
+    db.add(step)
+    await db.flush()
+    task = Task(step_id=step.id)
+    db.add(task)
+    await db.flush()
+    # Neither a completion mark nor somebody else's accepted solution counts.
+    db.add_all([
+        StepProgress(user_id=data["user_id"], step_id=step.id),
+        Submission(user_id=data["actor_id"], task_id=task.id,
+                   status=SubmissionStatus.ACCEPTED, source_code="pass"),
+        Notification(user_id=data["user_id"], title=previous.title,
+                     text=previous.comment, homework_id=previous.id),
+    ])
+    if status is not None:
+        db.add(Submission(user_id=data["user_id"], task_id=task.id, status=status, source_code="pass"))
+    await db.commit()
+    tables = (Homework.__table__, AutoHomeworkSchedule.__table__, Notification.__table__)
+    before = [(await db.execute(select(table))).mappings().all() for table in tables]
+    for days in (0, 1, 14):
+        assert await generate_due_homework(db, user_id=data["user_id"], now=NOW + timedelta(days=days)) is None
+        assert not db.in_transaction()
+        assert [(await db.execute(select(table))).mappings().all() for table in tables] == before
+
+
+async def test_overdue_homework_without_any_solved_tasks_does_not_advance(db, setup_homework):
+    data = setup_homework
+    await db.execute(delete(Submission).where(Submission.user_id == data["user_id"]))
+    await db.commit()
+    assert await generate_due_homework(db, user_id=data["user_id"], now=NOW) is None
+    assert await db.scalar(select(func.count()).select_from(Homework)) == 1
+    assert await db.scalar(select(func.count()).select_from(Notification)) == 0
+    assert (await db.get(Homework, data["previous_id"])).due_date == date(2026, 11, 30)
+
+
+async def test_automatic_assignment_resumes_after_overdue_homework_is_solved(db, setup_homework):
+    data = setup_homework
+    step = Step(lesson_id=data["third_id"], title="Последняя задача", order=2, content={})
+    theory = Step(lesson_id=data["third_id"], title="Непройденная теория", order=3, content={})
+    db.add_all([step, theory])
+    await db.flush()
+    task = Task(step_id=step.id)
+    db.add(task)
+    await db.commit()
+    task_id = task.id
+    assert await generate_due_homework(db, user_id=data["user_id"], now=NOW) is None
+    await accept(db, data["user_id"], task_id)
+    # A later failure does not revoke a previously accepted solution.
+    await accept(db, data["user_id"], data["task_ids"][0], SubmissionStatus.WRONG_ANSWER)
+    now = NOW + timedelta(days=3)
+    result = await generate_due_homework(db, user_id=data["user_id"], now=now)
+    assert result.url == f'/{data["slug"]}/lessons/{data["fourth_id"]}/steps'
+    assert result.due_date == date(2026, 12, 7)
+    assert (await db.get(Homework, data["previous_id"])).due_date == date(2026, 11, 30)
+    assert await generate_due_homework(db, user_id=data["user_id"], now=now) is None
+    assert await db.scalar(select(func.count()).select_from(Homework)) == 2
+    assert await db.scalar(select(func.count()).select_from(Notification)) == 1
+
+
+async def test_step_homework_only_requires_tasks_from_its_starting_step(db, setup_homework):
+    data = setup_homework
+    # Tied positions use IDs; a larger position is later even with a smaller ID.
+    earlier = Step(lesson_id=data["third_id"], title="До начала ДЗ", order=1, content={})
+    db.add(earlier)
+    await db.flush()
+    start = Step(lesson_id=data["third_id"], title="Начало ДЗ", order=1, content={})
+    db.add(start)
+    await db.flush()
+    task = Task(step_id=start.id)
+    db.add_all([Task(step_id=earlier.id), task])
+    original_step = await db.get(Step, data["step_id"])
+    original_step.order = 2
+    previous = await db.get(Homework, data["previous_id"])
+    previous.url = f'/{data["slug"]}/steps/{start.id}'
+    await db.commit()
+    task_id = task.id
+    assert await generate_due_homework(db, user_id=data["user_id"], now=NOW) is None
+    await accept(db, data["user_id"], task_id)
+    result = await generate_due_homework(db, user_id=data["user_id"], now=NOW)
+    assert result.url == f'/{data["slug"]}/lessons/{data["fourth_id"]}/steps'
+
+
+async def test_current_lesson_without_code_tasks_does_not_block_automatic_assignment(db, setup_homework):
+    data = setup_homework
+    await db.delete(await db.get(Task, data["task_ids"][0]))
+    await db.commit()
+    result = await generate_due_homework(db, user_id=data["user_id"], now=NOW)
+    assert result.url == f'/{data["slug"]}/lessons/{data["fourth_id"]}/steps'
+
+
 async def test_skips_solved_lessons_across_sections_and_ignores_later_failures(db, setup_homework):
     data = setup_homework
     await accept(db, data["user_id"], data["task_ids"][1])
@@ -321,6 +423,7 @@ async def test_navigation_admin_only(client, auth_headers, method, suffix, paylo
 
 async def test_navigation_preview_and_manual_moves_skip_solved_forward_but_allow_revisiting(client, db, admin_headers, setup_homework):
     data = setup_homework
+    await db.execute(delete(Submission).where(Submission.task_id == data["task_ids"][0]))
     await accept(db, data["user_id"], data["task_ids"][1])
     path = settings_url(data["user_id"])
     navigation = (await client.get(path + "/navigation", headers=admin_headers)).json()

@@ -212,7 +212,7 @@ export function createAutoHomeworkSettings({ user, api, onAssigned = () => {} })
         buttons.append(save, cancel);
         const info = el('div', null, 'auto-homework-dialog__info');
         info.append(el('strong', 'Готовые уроки пропускаются'),
-            el('p', 'После окончания срока ДЗ выберем ближайший урок с нерешёнными задачами. Срок сдачи — ближайший день занятий, включая сегодняшний, до конца дня.'));
+            el('p', 'После окончания срока ДЗ выберем ближайший урок с нерешёнными задачами, если все задачи с кодом в текущем ДЗ решены. Иначе ДЗ и его срок останутся без изменений. Срок нового ДЗ — ближайший день занятий, включая сегодняшний, до конца дня.'));
         form.append(el('h2', 'Расписание автоДЗ'),
             el('p', `${user.first_name} ${user.last_name}`, 'auto-homework-dialog__student'), enabledLabel, days, timezoneLabel,
             info,

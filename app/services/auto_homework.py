@@ -7,6 +7,7 @@ from zoneinfo import ZoneInfo
 from fastapi import HTTPException
 from sqlalchemy import select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from app.core.database import AsyncSessionLocal
 from app.enums import SubmissionStatus, UserRole
@@ -70,6 +71,14 @@ async def _current_lesson(db: AsyncSession, url: str):
     return (await db.execute(query)).one_or_none()
 
 
+def _unsolved_tasks(*, user_id: int):
+    accepted = (select(Submission.id).where(
+        Submission.task_id == Task.id, Submission.user_id == user_id,
+        Submission.status == SubmissionStatus.ACCEPTED,
+    ).correlate(Task).exists())
+    return select(Task.id).join(Step, Step.id == Task.step_id).where(~accepted)
+
+
 async def _adjacent_lesson(db: AsyncSession, current, *, user_id: int, direction: str):
     if current is None:
         return None
@@ -77,12 +86,8 @@ async def _adjacent_lesson(db: AsyncSession, current, *, user_id: int, direction
     position = tuple_(current.section_order, current.section_id, current.order, current.id)
     query = _lessons().where(Course.id == current.course_id)
     if direction == "next":
-        accepted = (select(Submission.id).where(
-            Submission.task_id == Task.id, Submission.user_id == user_id,
-            Submission.status == SubmissionStatus.ACCEPTED,
-        ).correlate(Task).exists())
-        unsolved_task = (select(Task.id).join(Step, Step.id == Task.step_id)
-                        .where(Step.lesson_id == Lesson.id, ~accepted).correlate(Lesson).exists())
+        unsolved_task = (_unsolved_tasks(user_id=user_id).where(Step.lesson_id == Lesson.id)
+                        .correlate(Lesson).exists())
         # Select the first eligible lesson in one query. Lessons with no tasks
         # and lessons fully solved by this pupil do not create assignments.
         query = query.where(tuple_(*order) > position, unsolved_task).order_by(*order)
@@ -174,6 +179,17 @@ async def generate_due_homework(db: AsyncSession, *, user_id: int, now: datetime
         if previous is None or previous.due_date is None or previous.due_date >= today:
             return None
         current = await _current_lesson(db, previous.url)
+        if current is None:
+            return None
+        unsolved_tasks = _unsolved_tasks(user_id=user_id).where(Step.lesson_id == current.id)
+        _, kind, record_id = homework_target(previous.url)
+        if kind == "steps":
+            # A step link assigns that step and the rest of its lesson.
+            start = aliased(Step)
+            unsolved_tasks = (unsolved_tasks.join(start, start.id == record_id)
+                              .where(tuple_(Step.order, Step.id) >= tuple_(start.order, start.id)))
+        if await db.scalar(select(unsolved_tasks.exists())):
+            return None
         lesson = await _adjacent_lesson(db, current, user_id=user_id, direction="next")
         if lesson is None:
             return None
