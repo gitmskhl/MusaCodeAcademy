@@ -3,42 +3,149 @@ import { el } from './notifications.js';
 const weekdays = ['Понедельник', 'Вторник', 'Среда', 'Четверг', 'Пятница', 'Суббота', 'Воскресенье'];
 const shortDays = ['пн', 'вт', 'ср', 'чт', 'пт', 'сб', 'вс'];
 
-export function createAutoHomeworkSettings({ user, api }) {
+export function createAutoHomeworkSettings({ user, api, onAssigned = () => {} }) {
     const element = el('div', null, 'auto-homework');
-    const status = el('p', 'Загружаем настройки автоДЗ…', 'monitoring-muted');
+    const header = el('div', null, 'auto-homework__header');
+    const icon = el('span', '↻', 'auto-homework__icon');
+    icon.setAttribute('aria-hidden', 'true');
+    const heading = el('div', null, 'auto-homework__heading');
+    heading.append(el('span', 'УЧЕБНЫЙ РИТМ', 'auto-homework__eyebrow'), el('h3', 'Автоматическое ДЗ'));
+    const badge = el('span', 'Загрузка', 'auto-homework__badge');
+    header.append(icon, heading, badge);
+    const status = el('p', 'Загружаем настройки автоДЗ…', 'auto-homework__status');
     status.setAttribute('role', 'status');
+    const daysStrip = el('div', null, 'auto-homework__week');
+    const dayChips = shortDays.map((caption, day) => {
+        const chip = el('span', caption);
+        chip.title = weekdays[day];
+        daysStrip.append(chip);
+        return chip;
+    });
     const error = el('p', '', 'field-error');
     error.setAttribute('role', 'alert');
-    const actions = el('div', null, 'monitoring-actions');
+    const feedback = el('p', '', 'auto-homework__feedback');
+    feedback.setAttribute('role', 'status');
+    const navigation = el('div', null, 'auto-homework__navigation');
+    navigation.hidden = true;
+    const current = el('div', null, 'auto-homework__current');
+    const currentTitle = el('strong');
+    const refresh = el('button', 'Обновить уроки', 'auto-homework__refresh');
+    refresh.type = 'button';
+    const currentText = el('div');
+    currentText.append(el('span', 'СЕЙЧАС НАЗНАЧЕНО', 'auto-homework__eyebrow'), currentTitle);
+    current.append(currentText, refresh);
+    const navStatus = el('p', '', 'auto-homework__hint');
+    const moves = el('div', null, 'auto-homework__moves');
+    function moveButton(direction, caption, arrow) {
+        const button = el('button', null, `auto-homework__move auto-homework__move--${direction}`);
+        button.type = 'button';
+        button.setAttribute('aria-label', `Назначить ${direction === 'next' ? 'следующий' : 'предыдущий'} урок`);
+        const top = el('span', null, 'auto-homework__move-top');
+        const glyph = el('span', arrow, 'auto-homework__arrow');
+        glyph.setAttribute('aria-hidden', 'true');
+        top.append(el('span', caption), glyph);
+        const title = el('strong', 'Загружаем урок…');
+        const description = el('small');
+        button.append(top, title, description);
+        button.addEventListener('click', () => void move(direction));
+        moves.append(button);
+        return { button, title, description };
+    }
+    const previous = moveButton('previous', 'Предыдущий урок', '←');
+    const next = moveButton('next', 'Следующее ДЗ', '→');
+    navigation.append(current, moves, navStatus);
+    const actions = el('div', null, 'auto-homework__actions');
     const configure = el('button', 'Настроить автоДЗ', 'button button--ghost');
-    const disable = el('button', 'Выключить автоДЗ', 'button button--ghost');
+    const disable = el('button', 'Выключить автоДЗ', 'button auto-homework__disable');
     const retry = el('button', 'Повторить загрузку настроек', 'button button--ghost');
     for (const button of [configure, disable, retry]) button.type = 'button';
     configure.disabled = true;
     disable.hidden = retry.hidden = true;
     actions.append(configure, disable, retry);
-    element.append(el('h3', 'Автоматическое назначение ДЗ'), status, actions, error);
+    element.append(header, status, daysStrip,
+        el('p', 'Следующий урок с нерешёнными задачами — автоматически, по расписанию ученика.', 'auto-homework__description'),
+        navigation, actions, feedback, error);
     const path = `/api/admin/users/${user.id}/auto-homework`;
     let settings;
     let saving = false;
     let opened = false;
+    let navData;
+    let loadingNavigation = false;
+    let navRequest = 0;
     const render = () => {
+        element.setAttribute('data-enabled', String(Boolean(settings?.enabled)));
+        badge.setAttribute('data-enabled', String(Boolean(settings?.enabled)));
+        badge.textContent = !settings ? 'Загрузка' : settings.enabled ? 'Включено' : 'Выключено';
         configure.disabled = disable.disabled = saving || !settings;
         configure.textContent = settings?.enabled ? 'Изменить расписание' : 'Настроить автоДЗ';
         disable.hidden = !settings?.enabled;
         if (settings) status.textContent = settings.enabled
-            ? `АвтоДЗ включено · Занятия: ${settings.weekdays.map(day => shortDays[day]).join(', ')} · ${settings.timezone}`
+            ? `АвтоДЗ включено · Занятия: ${settings.weekdays.map(day => shortDays[day]).join(', ')} · ${settings.timezone === 'Europe/Moscow' ? 'Москва, UTC+3' : settings.timezone}`
             : 'АвтоДЗ выключено.';
+        dayChips.forEach((chip, day) => chip.setAttribute('data-active', String(Boolean(settings?.weekdays.includes(day)))));
+        navigation.hidden = !settings?.enabled;
+        refresh.disabled = saving || loadingNavigation;
+        currentTitle.textContent = loadingNavigation ? 'Обновляем уроки…' : navData?.current_lesson?.title || 'Пока нет урока';
+        for (const [direction, view] of [['previous', previous], ['next', next]]) {
+            const lesson = navData?.[`${direction}_lesson`];
+            view.button.disabled = saving || loadingNavigation || !lesson || !navData?.homework;
+            view.title.textContent = loadingNavigation ? 'Загружаем урок…' : lesson?.title
+                || (!navData ? 'Уроки не загружены' : navData.unavailable_reason ? 'Переход недоступен' : '')
+                || (direction === 'next' ? 'Нет нерешённых уроков впереди' : 'Начало курса');
+            view.description.textContent = lesson?.section_title || (!navData ? 'Нажмите «Обновить уроки»'
+                : navData.unavailable_reason ? 'Проверьте последнее домашнее задание' : '') || (direction === 'next'
+                ? 'Все задачи решены или курс закончился' : 'Предыдущего урока нет');
+        }
+        navStatus.textContent = navData?.unavailable_reason || 'Вперёд — с пропуском решённых уроков. Назад — на один урок, для повторения. Ученик получит новое ДЗ и уведомление.';
     };
+    const loadNavigation = async () => {
+        const version = ++navRequest;
+        if (!settings?.enabled) { navData = null; loadingNavigation = false; render(); return; }
+        loadingNavigation = true;
+        render();
+        try {
+            const data = await api(`${path}/navigation`);
+            if (version === navRequest) navData = data;
+        } catch (failure) {
+            if (version === navRequest) { navData = null; error.textContent = failure.message; }
+        } finally {
+            if (version === navRequest) { loadingNavigation = false; render(); }
+        }
+    };
+    element.reloadNavigation = loadNavigation;
+    refresh.addEventListener('click', () => { error.textContent = ''; void loadNavigation(); });
+    async function move(direction) {
+        if (saving || loadingNavigation || !settings?.enabled || !navData?.homework || !navData[`${direction}_lesson`]) return;
+        const expectedId = navData.homework.id;
+        saving = true;
+        error.textContent = feedback.textContent = '';
+        render();
+        let assigned;
+        try {
+            assigned = await api(`${path}/move`, {
+                method: 'POST', headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ direction, expected_homework_id: expectedId }),
+            });
+            feedback.textContent = `Назначено ДЗ «${assigned.title}». Уведомление отправлено ученику.`;
+            await onAssigned(assigned);
+        } catch (failure) {
+            error.textContent = assigned ? `ДЗ назначено. Не удалось обновить страницу: ${failure.message}` : failure.message;
+        } finally {
+            await loadNavigation();
+            saving = false;
+            render();
+        }
+    }
     const saveSettings = async data => {
         settings = await api(path, {
             method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data),
         });
+        await loadNavigation();
     };
     const load = async () => {
         retry.hidden = true;
         error.textContent = '';
-        try { settings = await api(path); }
+        try { settings = await api(path); await loadNavigation(); }
         catch (failure) {
             status.textContent = 'Настройки автоДЗ не загружены.';
             error.textContent = failure.message;
@@ -66,7 +173,7 @@ export function createAutoHomeworkSettings({ user, api }) {
         const enabled = el('input');
         enabled.type = 'checkbox';
         enabled.checked = true;
-        const enabledLabel = el('label', null, 'monitoring-ai-toggle');
+        const enabledLabel = el('label', null, 'auto-homework-toggle');
         enabledLabel.append(enabled, el('span', 'Включить автоДЗ'));
         const days = el('fieldset', null, 'auto-homework-days');
         days.append(el('legend', 'Дни занятий'));
@@ -101,12 +208,15 @@ export function createAutoHomeworkSettings({ user, api }) {
         save.type = 'submit';
         const cancel = el('button', 'Отмена', 'button button--ghost');
         cancel.type = 'button';
-        const buttons = el('div', null, 'form-actions');
+        const buttons = el('div', null, 'form-actions auto-homework-dialog__actions');
         buttons.append(save, cancel);
-        form.append(el('h2', 'Автоматическое ДЗ'),
-            el('p', `${user.first_name} ${user.last_name}`), enabledLabel, days, timezoneLabel,
-            el('p', 'После окончания срока последнего ДЗ будет назначен следующий урок со сроком на ближайший день занятий, включая сегодняшний. Дата сдачи действует до конца дня в выбранном часовом поясе.', 'monitoring-muted'),
-            el('p', 'Для начала назначьте ДЗ вручную со ссылкой на урок или степ и датой сдачи. Без предыдущего ДЗ, без срока или после последнего урока новое ДЗ не создаётся. Изменение расписания применяется к следующим назначениям.', 'monitoring-muted'),
+        const info = el('div', null, 'auto-homework-dialog__info');
+        info.append(el('strong', 'Готовые уроки пропускаются'),
+            el('p', 'После окончания срока ДЗ выберем ближайший урок с нерешёнными задачами. Срок сдачи — ближайший день занятий, включая сегодняшний, до конца дня.'));
+        form.append(el('h2', 'Расписание автоДЗ'),
+            el('p', `${user.first_name} ${user.last_name}`, 'auto-homework-dialog__student'), enabledLabel, days, timezoneLabel,
+            info,
+            el('p', 'Для старта нужно первое ДЗ со ссылкой на урок или степ и датой сдачи. Изменения расписания применяются к новым назначениям.', 'auto-homework-dialog__note'),
             message, buttons);
         dialog.append(form);
         cancel.addEventListener('click', () => dialog.close());

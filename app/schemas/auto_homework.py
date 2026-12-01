@@ -1,7 +1,9 @@
-from typing import Annotated
+from typing import Annotated, Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+from app.schemas.notification import HomeworkRead
 
 
 class AutoHomeworkSettings(BaseModel):
@@ -27,3 +29,25 @@ class AutoHomeworkSettings(BaseModel):
         if self.enabled and not self.weekdays:
             raise ValueError("Выберите хотя бы один день занятий")
         return self
+
+
+class AutoHomeworkLesson(BaseModel):
+    id: int
+    title: str
+    section_title: str
+    url: str
+
+
+class AutoHomeworkNavigation(BaseModel):
+    homework: HomeworkRead | None = None
+    current_lesson: AutoHomeworkLesson | None = None
+    next_lesson: AutoHomeworkLesson | None = None
+    previous_lesson: AutoHomeworkLesson | None = None
+    unavailable_reason: str | None = None
+
+
+class AutoHomeworkMove(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    direction: Literal["next", "previous"]
+    expected_homework_id: Annotated[int, Field(strict=True, gt=0, le=2_147_483_647)]

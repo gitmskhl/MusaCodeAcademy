@@ -2,7 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createAutoHomeworkSettings } from '../../app/static/js/admin-auto-homework.js';
 
-const flush = () => new Promise(resolve => setImmediate(resolve));
+const flush = async () => {
+    await new Promise(resolve => setImmediate(resolve));
+    await new Promise(resolve => setImmediate(resolve));
+};
 class Element {
     constructor(tag) {
         this.tag = tag;
@@ -23,26 +26,53 @@ const submit = form => form.handlers.submit({ preventDefault() {} });
 
 function setup(initial = { enabled: false, weekdays: [], timezone: 'Europe/Moscow' }) {
     globalThis.document = { createElement: tag => new Element(tag), body: new Element('body') };
-    const state = { settings: initial, failLoad: false, failSave: false, pending: null };
+    const lesson = (id, title) => ({ id, title, section_title: 'Основы Python', url: `/python/lessons/${id}/steps` });
+    const state = { settings: initial, failLoad: false, failSave: false, failMove: false, failNavigation: false, pending: null,
+        navigation: { homework: { id: 41 }, current_lesson: lesson(3, 'Урок 3'),
+            previous_lesson: lesson(2, 'Урок 2'), next_lesson: lesson(5, '<b>Урок 5</b>') } };
     const requests = [];
+    const notices = [];
     const element = createAutoHomeworkSettings({
         user: { id: 7, first_name: '<b>Иван</b>', last_name: 'Петров' },
+        onAssigned: item => notices.push(item),
         api: async (url, options) => {
             requests.push({ url, options });
             if (!options) {
                 await flush();
+                if (url.endsWith('/navigation')) {
+                    if (state.failNavigation) throw new Error('Ошибка обновления уроков');
+                    return structuredClone(state.navigation);
+                }
                 if (state.failLoad) throw new Error('Ошибка загрузки');
                 return structuredClone(state.settings);
             }
             if (state.pending) await state.pending;
+            if (url.endsWith('/move')) {
+                if (state.failMove) throw new Error('Последнее ДЗ изменилось');
+                const { direction, expected_homework_id: expected } = JSON.parse(options.body);
+                assert.equal(expected, state.navigation.homework.id);
+                const selected = state.navigation[`${direction}_lesson`];
+                const item = { id: 42, title: selected.title, url: selected.url };
+                state.navigation = { homework: item, current_lesson: selected,
+                    previous_lesson: state.navigation.current_lesson, next_lesson: null };
+                return item;
+            }
             if (state.failSave) throw new Error('Ошибка сохранения');
             state.settings = JSON.parse(options.body);
             return structuredClone(state.settings);
         },
     });
-    const [, status, actions, error] = element.children;
+    const nodes = descendants(element);
+    const status = nodes.find(node => node.className === 'auto-homework__status');
+    const actions = nodes.find(node => node.className === 'auto-homework__actions');
+    const error = element.children.find(node => node.className === 'field-error');
+    const next = nodes.find(node => node['aria-label'] === 'Назначить следующий урок');
+    const previous = nodes.find(node => node['aria-label'] === 'Назначить предыдущий урок');
+    const navigation = nodes.find(node => node.className === 'auto-homework__navigation');
+    const refresh = nodes.find(node => node.className === 'auto-homework__refresh');
+    const feedback = nodes.find(node => node.className === 'auto-homework__feedback');
     const [configure, disable, retry] = actions.children;
-    return { state, requests, element, status, configure, disable, retry, error, open() {
+    return { state, requests, notices, element, status, configure, disable, retry, error, next, previous, navigation, refresh, feedback, open() {
         configure.handlers.click();
         const dialog = document.body.children.at(-1);
         const form = dialog.children[0];
@@ -82,7 +112,7 @@ test('validates days, enables automatic homework and restores the saved schedule
     assert.equal(page.requests.length, 1);
     modal.days[0].checked = modal.days[2].checked = true;
     await submit(modal.form);
-    assert.equal(page.requests.at(-1).options.method, 'PUT');
+    assert.equal(page.requests.find(item => item.options)?.options.method, 'PUT');
     assert.deepEqual(page.state.settings, { enabled: true, weekdays: [0, 2], timezone: 'Europe/Moscow' });
     assert.match(page.status.textContent, /включено.*пн, ср/);
     assert.equal(page.configure.textContent, 'Изменить расписание');
@@ -163,4 +193,71 @@ test('loading failure disables edits and offers a retry', async () => {
     assert.equal(page.configure.disabled, false);
     assert.equal(page.retry.hidden, true);
     assert.equal(page.error.textContent, '');
+});
+
+test('enabled auto homework shows lesson previews and refreshes after a manual assignment', async () => {
+    const page = setup({ enabled: true, weekdays: [0, 2], timezone: 'Europe/Moscow' });
+    await flush(); await flush();
+    assert.equal(page.navigation.hidden, false);
+    assert.equal(page.next.disabled, false);
+    assert.equal(page.previous.disabled, false);
+    assert.equal(page.next.children[1].textContent, '<b>Урок 5</b>');
+    page.next.handlers.click();
+    await flush(); await flush();
+    const move = page.requests.find(item => item.options?.method === 'POST');
+    assert.equal(move.url, '/api/admin/users/7/auto-homework/move');
+    assert.deepEqual(JSON.parse(move.options.body), { direction: 'next', expected_homework_id: 41 });
+    assert.equal(page.notices.length, 1);
+    assert.match(page.feedback.textContent, /Назначено ДЗ.*Урок 5/);
+    assert.equal(page.next.disabled, true);
+    assert.equal(page.previous.children[1].textContent, 'Урок 3');
+});
+
+test('previous button uses the previous direction and blocks simultaneous actions', async () => {
+    const page = setup({ enabled: true, weekdays: [0], timezone: 'UTC' });
+    await flush(); await flush();
+    let finish;
+    page.state.pending = new Promise(resolve => { finish = resolve; });
+    page.previous.handlers.click();
+    page.next.handlers.click();
+    assert.equal(page.previous.disabled, true);
+    assert.equal(page.next.disabled, true);
+    assert.equal(page.disable.disabled, true);
+    const requests = page.requests.filter(item => item.options?.method === 'POST');
+    assert.equal(requests.length, 1);
+    assert.deepEqual(JSON.parse(requests[0].options.body), { direction: 'previous', expected_homework_id: 41 });
+    finish();
+    await flush(); await flush();
+    assert.equal(page.notices[0].title, 'Урок 2');
+});
+
+test('stale assignment error refreshes previews and allows retry without a false success', async () => {
+    const page = setup({ enabled: true, weekdays: [0], timezone: 'UTC' });
+    await flush(); await flush();
+    page.state.failMove = true;
+    page.next.handlers.click();
+    await flush(); await flush();
+    assert.equal(page.error.textContent, 'Последнее ДЗ изменилось');
+    assert.equal(page.notices.length, 0);
+    assert.equal(page.feedback.textContent, '');
+    assert.equal(page.next.disabled, false);
+    assert.equal(page.requests.filter(item => item.url.endsWith('/navigation')).length, 2);
+});
+
+test('missing homework and failed navigation do not enable manual assignment', async () => {
+    const page = setup({ enabled: true, weekdays: [0], timezone: 'UTC' });
+    page.state.navigation = { homework: null, unavailable_reason: 'Назначьте первое ДЗ' };
+    await flush(); await flush();
+    assert.equal(page.next.disabled, true);
+    assert.equal(page.previous.disabled, true);
+    page.state.failNavigation = true;
+    page.refresh.handlers.click();
+    await flush(); await flush();
+    assert.equal(page.error.textContent, 'Ошибка обновления уроков');
+    assert.equal(page.next.disabled, true);
+    page.state.failNavigation = false;
+    page.state.navigation = { homework: { id: 41 }, next_lesson: { id: 6, title: 'Урок 6' } };
+    page.refresh.handlers.click();
+    await flush(); await flush();
+    assert.equal(page.next.disabled, false);
 });

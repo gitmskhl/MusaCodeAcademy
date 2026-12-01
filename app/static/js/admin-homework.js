@@ -5,7 +5,11 @@ import { createAutoHomeworkSettings } from './admin-auto-homework.js';
 export function createHomeworkSection({ user, api, onChanged = () => {} }) {
     const section = el('section', null, 'section-block');
     section.append(el('h2', 'Домашние задания', 'monitoring-section-heading'));
-    section.append(createAutoHomeworkSettings({ user, api }));
+    const automatic = createAutoHomeworkSettings({ user, api, onAssigned: async () => {
+        await load();
+        await onChanged();
+    } });
+    section.append(automatic);
     const assign = el('button', 'Назначить домашнее задание', 'button button--primary');
     assign.type = 'button';
     assign.setAttribute('aria-expanded', 'false');
@@ -65,6 +69,7 @@ export function createHomeworkSection({ user, api, onChanged = () => {} }) {
                 actions.append(link, createDeleteHomeworkButton({ user, homework: item, api, onDeleted: async () => {
                     await load(currentPage);
                     await onChanged();
+                    await automatic.reloadNavigation();
                     status.textContent = `Домашнее задание и уведомление удалены. ${status.textContent}`;
                 } }));
                 card.append(el('h3', item.title), homeworkDetails(item), actions);
@@ -86,7 +91,7 @@ export function createHomeworkSection({ user, api, onChanged = () => {} }) {
         saving = true; save.disabled = cancel.disabled = true; errorBox.textContent = '';
         try {
             await api(`/api/admin/users/${user.id}/homework`, jsonPost(payload));
-            form.reset(); close(); await load(); await onChanged();
+            form.reset(); close(); await load(); await onChanged(); await automatic.reloadNavigation();
             status.textContent = `Домашнее задание назначено, уведомление отправлено. ${status.textContent}`;
         } catch (error) { errorBox.textContent = error.message; }
         finally { saving = false; save.disabled = cancel.disabled = false; }
