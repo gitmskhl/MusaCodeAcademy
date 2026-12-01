@@ -18,6 +18,8 @@ from app.schemas.notification import (
     HomeworkCreate, HomeworkPage, HomeworkRead, NotificationCreate,
     RecipientCount, RecipientSelection, StudentOptionPage,
 )
+from app.schemas.auto_homework import AutoHomeworkSettings
+from app.services import auto_homework
 from app.services.database_backup import DatabaseBackupResponse, create_database_backup
 from app.core.config import settings
 
@@ -58,6 +60,17 @@ async def assign_homework(user_id: RecordId, data: HomeworkCreate, db: DBSession
 @router.get("/users/{user_id}/homework/latest-progress", response_model=AdminHomeworkProgress)
 async def latest_student_homework(user_id: RecordId, db: DBSession, page: Page = 1, page_size: PageSize = 25):
     return await service.latest_homework_progress(db, user_id=user_id, page=page, page_size=page_size)
+
+
+@router.get("/users/{user_id}/auto-homework", response_model=AutoHomeworkSettings)
+async def student_auto_homework(user_id: RecordId, db: DBSession):
+    return await auto_homework.get_settings(db, user_id=user_id)
+
+
+@router.put("/users/{user_id}/auto-homework", response_model=AutoHomeworkSettings)
+async def update_student_auto_homework(user_id: RecordId, data: AutoHomeworkSettings,
+                                       db: DBSession, actor: OnlyAdmin):
+    return await auto_homework.set_settings(db, user_id=user_id, actor_id=actor.id, data=data)
 
 
 @router.delete("/users/{user_id}/homework/{homework_id}", status_code=204)

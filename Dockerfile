@@ -13,7 +13,7 @@ FROM python:3.12-slim-trixie
 WORKDIR /app
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends postgresql-client-17 \
+    && apt-get install -y --no-install-recommends postgresql-client-17 tzdata \
     && rm -rf /var/lib/apt/lists/*
 
 COPY requirements.txt ./

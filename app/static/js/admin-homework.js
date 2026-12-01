@@ -1,9 +1,11 @@
 import { el, homeworkDetails, jsonPost, pager } from './notifications.js';
 import { createDeleteHomeworkButton } from './admin-user-actions.js';
+import { createAutoHomeworkSettings } from './admin-auto-homework.js';
 
 export function createHomeworkSection({ user, api, onChanged = () => {} }) {
     const section = el('section', null, 'section-block');
     section.append(el('h2', 'Домашние задания', 'monitoring-section-heading'));
+    section.append(createAutoHomeworkSettings({ user, api }));
     const assign = el('button', 'Назначить домашнее задание', 'button button--primary');
     assign.type = 'button';
     assign.setAttribute('aria-expanded', 'false');

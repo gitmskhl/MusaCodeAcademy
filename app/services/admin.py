@@ -1,7 +1,6 @@
 """Administrative user management and monitoring."""
 from datetime import UTC, datetime, time, timedelta
-import re
-from urllib.parse import quote, unquote, urlsplit
+from urllib.parse import quote
 
 from fastapi import HTTPException
 from sqlalchemy import case, delete, distinct, func, or_, select, true, union_all
@@ -14,6 +13,7 @@ from app.schemas.admin import AdminUser, UserBlockUpdate, UserAIAssistanceUpdate
 from app.core.config import settings
 from app.services.ai_hint import AI_USER_LOCK_NAMESPACE
 from app.services.notification import require_student
+from app.services.homework_links import homework_target
 
 
 def _latest_activity(*values: datetime | None) -> datetime | None:
@@ -320,26 +320,6 @@ async def get_submission(db: AsyncSession, submission_id: int):
     return row
 
 
-def _homework_target(url: str):
-    """Recognize platform links without fetching any supplied URL."""
-    try:
-        parsed = urlsplit(url)
-        if parsed.netloc:
-            platform = urlsplit(settings.frontend_url)
-            if (parsed.hostname, parsed.port) != (platform.hostname, platform.port):
-                return None
-        path = unquote(parsed.path).rstrip("/")
-    except ValueError:
-        return None
-    match = re.fullmatch(r"/([^/]+)/(steps|lessons)/([0-9]+)(/steps)?", path)
-    if not match:
-        return None
-    slug, kind, record_id, suffix = match.groups()
-    if (kind == "steps" and suffix) or len(record_id) > 10 or not 0 < int(record_id) <= 2_147_483_647:
-        return None
-    return slug.lower(), kind, int(record_id)
-
-
 async def latest_homework_progress(db: AsyncSession, *, user_id: int, page: int, page_size: int):
     await require_student(db, user_id)
     homework = await db.scalar(select(Homework).where(Homework.user_id == user_id)
@@ -350,7 +330,7 @@ async def latest_homework_progress(db: AsyncSession, *, user_id: int, page: int,
     }
     if homework is None:
         return report
-    target = _homework_target(homework.url)
+    target = homework_target(homework.url)
     if target is None:
         return {**report, "unavailable_reason": "Статистика доступна для ссылок на урок или степ этой платформы."}
     slug, kind, record_id = target

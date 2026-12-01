@@ -15,3 +15,4 @@ from .password_reset_token import PasswordResetToken
 from .ai_hint_usage import AIHintUsage, AIModelHintUsage
 from .homework import Homework
 from .notification import Notification
+from .auto_homework import AutoHomeworkSchedule

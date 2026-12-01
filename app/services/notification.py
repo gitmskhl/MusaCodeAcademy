@@ -61,19 +61,27 @@ async def send_notification(db: AsyncSession, data: NotificationCreate) -> int:
 async def require_student(db: AsyncSession, user_id: int, *, lock=False):
     query = select(User.id).where(User.id == user_id, User.role == UserRole.STUDENT)
     if lock:
-        query = query.with_for_update(read=True)
+        query = query.with_for_update()
     if await db.scalar(query) is None:
         raise HTTPException(404, "Ученик не найден")
 
 
+async def create_homework_records(db: AsyncSession, *, user_id: int, actor_id: int | None,
+                                  data: HomeworkCreate, created_at: datetime | None = None):
+    """Add an assignment and notification in the caller's transaction."""
+    homework = Homework(user_id=user_id, assigned_by_id=actor_id,
+                        created_at=created_at or datetime.now(UTC), **data.model_dump())
+    db.add(homework)
+    await db.flush()
+    db.add(Notification(user_id=user_id, title=homework.title, text=homework.comment or "",
+                        homework_id=homework.id))
+    return homework
+
+
 async def assign_homework(db: AsyncSession, *, user_id: int, actor_id: int, data: HomeworkCreate):
     await require_student(db, user_id, lock=True)
-    homework = Homework(user_id=user_id, assigned_by_id=actor_id, **data.model_dump())
     try:
-        db.add(homework)
-        await db.flush()
-        db.add(Notification(user_id=user_id, title=homework.title, text=homework.comment or "",
-                            homework_id=homework.id))
+        homework = await create_homework_records(db, user_id=user_id, actor_id=actor_id, data=data)
         await db.commit()
     except BaseException:
         await db.rollback()
@@ -82,7 +90,7 @@ async def assign_homework(db: AsyncSession, *, user_id: int, actor_id: int, data
 
 
 async def delete_homework(db: AsyncSession, *, user_id: int, homework_id: int):
-    await require_student(db, user_id)
+    await require_student(db, user_id, lock=True)
     deleted_id = await db.scalar(delete(Homework).where(
         Homework.id == homework_id, Homework.user_id == user_id,
     ).returning(Homework.id))

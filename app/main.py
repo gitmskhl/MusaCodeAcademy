@@ -1,5 +1,6 @@
+import asyncio
 import logging
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 from fastapi import FastAPI, status, Request
 from fastapi.templating import Jinja2Templates
@@ -32,13 +33,20 @@ from app.api.routers.admin import router as admin_router
 from app.api.routers.notification import router as notification_router
 from app.core.redis import redis
 from app.models import Base
+from app.services.auto_homework import run_auto_homework
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     await redis.ping()
-    yield
-    await engine.dispose()
-    await redis.aclose()
+    auto_homework_task = asyncio.create_task(run_auto_homework(), name="auto-homework")
+    try:
+        yield
+    finally:
+        auto_homework_task.cancel()
+        with suppress(asyncio.CancelledError):
+            await auto_homework_task
+        await engine.dispose()
+        await redis.aclose()
 
 app = FastAPI(lifespan=lifespan)
 
