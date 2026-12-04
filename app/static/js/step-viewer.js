@@ -249,7 +249,7 @@ const renderProgressState = () => {
 
     const isCompleted = getCompletedStepIds().has(state.currentStepId);
 
-    elements.completeToggle.hidden = state.hasTask || adminPreview;
+    elements.completeToggle.hidden = state.hasTask || adminPreview || !state.progress;
     elements.completeToggle.disabled = state.isProgressSaving;
     elements.completeToggle.classList.toggle('is-completed', isCompleted);
     elements.completeToggle.textContent = isCompleted ? 'Шаг пройден ✓' : 'Отметить шаг как пройденный';
@@ -262,7 +262,7 @@ const renderProgressState = () => {
     } else {
         elements.lessonProgressLabel.textContent = adminPreview ? 'Просмотр урока' : 'Прогресс временно недоступен';
     }
-    elements.lessonProgress.hidden = adminPreview;
+    elements.lessonProgress.hidden = adminPreview || !state.progress;
 
     if (state.lesson) {
         renderDrawer(state.lesson, state.currentStepId);
@@ -270,16 +270,21 @@ const renderProgressState = () => {
 };
 
 const loadLessonProgress = async (lessonId) => {
-    const response = await authFetch(
-        `/api/progress/lessons/${encodeURIComponent(lessonId)}`
-    );
-    if (response.status === 403) {
-        throw new AccessDeniedError();
-    }
-    if (!response.ok) {
+    try {
+        const response = await authFetch(
+            `/api/progress/lessons/${encodeURIComponent(lessonId)}`
+        );
+        if (response.status === 403) {
+            throw new AccessDeniedError();
+        }
+        return response.ok ? await response.json() : null;
+    } catch (error) {
+        if (error instanceof AccessDeniedError || error.message === 'authentication-required') {
+            throw error;
+        }
+        // Progress is optional once the viewer API has confirmed lesson access.
         return null;
     }
-    return response.json();
 };
 
 const updateLocalProgress = (stepId, isCompleted) => {
@@ -440,12 +445,20 @@ const localizePage = () => {
     elements.nextStep.textContent = messages.nextStep;
 };
 
-const createStatus = (message, { error = false, accessDenied = false } = {}) => {
+const createStatus = (message, { error = false, accessDenied = false, retry = false } = {}) => {
     const status = document.createElement('div');
     status.className = 'step-viewer__placeholder';
     status.classList.toggle('step-viewer__placeholder--error', error);
     status.classList.toggle('step-viewer__placeholder--access-denied', accessDenied);
     status.textContent = message;
+    if (retry) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'step-viewer__navigation-button';
+        button.textContent = 'Попробовать снова';
+        button.addEventListener('click', () => window.location.reload());
+        status.append(document.createElement('br'), button);
+    }
     return status;
 };
 
@@ -606,12 +619,15 @@ const init = async () => {
         requireToken();
         await loadStep();
     } catch (error) {
+        if (error.message === 'authentication-required') {
+            return;
+        }
         if (error instanceof AccessDeniedError) {
             renderAccessDenied();
         } else {
             showDrawerMessage('Не удалось загрузить шаги урока.', { error: true });
             elements.content.replaceChildren(
-                createStatus(messages.contentLoadError, { error: true })
+                createStatus(messages.contentLoadError, { error: true, retry: true })
             );
         }
     } finally {

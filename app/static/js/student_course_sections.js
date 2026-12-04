@@ -196,16 +196,24 @@ const renderProgress = (sections) => {
 };
 
 const loadSectionsProgress = async (courseId) => {
-    const response = await authFetch(
-        `/api/progress/courses/${encodeURIComponent(courseId)}/sections`
-    );
-    if (!response.ok) {
-        return new Map();
-    }
+    try {
+        const response = await authFetch(
+            `/api/progress/courses/${encodeURIComponent(courseId)}/sections`
+        );
+        if (!response.ok) {
+            return null;
+        }
 
-    const data = await response.json();
-    const sections = Array.isArray(data.sections) ? data.sections : [];
-    return new Map(sections.map((section) => [section.section_id, section]));
+        const data = await response.json();
+        const sections = Array.isArray(data.sections) ? data.sections : [];
+        return new Map(sections.map((section) => [section.section_id, section]));
+    } catch (error) {
+        if (error.message === 'authentication-required') {
+            throw error;
+        }
+        // A failed progress request must not hide an otherwise available course.
+        return null;
+    }
 };
 
 const mergeSectionsProgress = (sections, progressBySectionId) =>
@@ -241,10 +249,10 @@ const renderSections = (course, sections) => {
     elements.sections.append(fragment);
 };
 
-const renderCourse = (course, progressBySectionId = new Map()) => {
+const renderCourse = (course, progressBySectionId) => {
     const sections = mergeSectionsProgress(
         getOrderedSections(course),
-        progressBySectionId
+        progressBySectionId ?? new Map()
     );
 
     const unenroll = document.querySelector('[data-course-unenroll]');
@@ -257,6 +265,15 @@ const renderCourse = (course, progressBySectionId = new Map()) => {
     elements.description.textContent = course.short_description || course.description || '';
     renderProgress(sections);
     renderSections(course, sections);
+    const progressUnavailable = progressBySectionId === null;
+    elements.progressPercent.hidden = progressUnavailable;
+    elements.progressBar.parentElement.hidden = progressUnavailable;
+    if (progressUnavailable) {
+        elements.progressCount.textContent = 'Прогресс временно недоступен';
+        elements.sections.querySelectorAll('.course-section-card__progress').forEach((progress) => {
+            progress.hidden = true;
+        });
+    }
     setContent();
 };
 
