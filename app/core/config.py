@@ -14,7 +14,7 @@ class Settings(BaseSettings):
     sqlalchemy_database_url: str
     secret_key: SecretStr
     algorithm: str
-    access_token_expire_minutes: int
+    access_token_expire_minutes: int = 365 * 24 * 60
 
     redis_url: str
 
