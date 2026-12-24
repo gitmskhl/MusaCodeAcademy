@@ -8,7 +8,7 @@ export async function initSiteSettings() {
     function render() {
         button.disabled = busy;
         button.textContent = enabled === null ? 'Повторить загрузку'
-            : enabled ? 'Выключить снегопад' : 'Включить снегопад';
+            : enabled ? 'Выключить украшения' : 'Включить украшения';
         if (enabled !== null) button.setAttribute('aria-pressed', String(enabled));
     }
 
@@ -35,7 +35,7 @@ export async function initSiteSettings() {
             if (typeof data.snow_enabled !== 'boolean') throw new Error('Invalid site settings');
             enabled = data.snow_enabled;
             status.textContent = enabled
-                ? 'Снегопад включён на всём сайте.' : 'Снегопад выключен на всём сайте.';
+                ? 'Снегопад и гирлянда включены на всём сайте.' : 'Снегопад и гирлянда выключены на всём сайте.';
             if (save) document.dispatchEvent(new CustomEvent('site-settings-changed', { detail: data }));
         } catch {
             status.textContent = save

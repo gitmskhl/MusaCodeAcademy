@@ -38,7 +38,7 @@ test('loads the current value and saves a global toggle using admin credentials'
     await page.ready;
     assert.equal(page.button.disabled, false);
     assert.equal(page.button.attrs['aria-pressed'], 'false');
-    assert.equal(page.button.textContent, 'Включить снегопад');
+    assert.equal(page.button.textContent, 'Включить украшения');
     await page.click();
     const [url, options] = page.requests[1];
     assert.equal(url, '/api/admin/site-settings');
@@ -46,8 +46,8 @@ test('loads the current value and saves a global toggle using admin credentials'
     assert.equal(options.headers.Authorization, 'Bearer admin-token');
     assert.deepEqual(JSON.parse(options.body), { snow_enabled: true });
     assert.equal(page.button.attrs['aria-pressed'], 'true');
-    assert.equal(page.button.textContent, 'Выключить снегопад');
-    assert.match(page.status.textContent, /включён на всём сайте/);
+    assert.equal(page.button.textContent, 'Выключить украшения');
+    assert.match(page.status.textContent, /Снегопад и гирлянда включены на всём сайте/);
     assert.equal(page.events[0].type, 'site-settings-changed');
     assert.equal(page.events[0].detail.snow_enabled, true);
     assert.equal(page.timeouts.size, 0);

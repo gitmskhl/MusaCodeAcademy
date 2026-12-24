@@ -57,7 +57,10 @@ test('polls public settings without login and removes snow when disabled', async
     await page.app.refresh();
     const layer = page.document.body.children[0];
     assert.equal(layer.attrs['aria-hidden'], 'true');
-    assert.ok(layer.children.length >= 18 && layer.children.length <= 42);
+    const flakes = layer.children.filter(child => child.className === 'site-snowfall__flake');
+    assert.ok(flakes.length >= 18 && flakes.length <= 42);
+    const garland = layer.children.find(child => child.className === 'site-garland');
+    assert.ok(garland.children.length >= 8);
     await page.app.refresh();
     assert.equal(page.document.body.children.length, 1);
     page.change(false);
@@ -76,7 +79,9 @@ test('honors reduced motion and stops rendering and fetching in hidden tabs', as
     assert.equal(page.document.body.children.length, 0);
     page.motion.matches = false;
     page.motion.emit('change');
-    assert.equal(page.document.body.children[0].children.length, 18);
+    const children = page.document.body.children[0].children;
+    assert.equal(children.filter(child => child.className === 'site-snowfall__flake').length, 18);
+    assert.equal(children.filter(child => child.className === 'site-garland').length, 1);
     page.document.hidden = true;
     page.document.emit('visibilitychange');
     assert.equal(page.document.body.children.length, 0);

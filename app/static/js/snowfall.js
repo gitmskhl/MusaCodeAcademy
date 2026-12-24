@@ -1,4 +1,4 @@
-// One decorative layer shared by every page, independent of login state.
+// Snow and a garland share one site-wide setting, independent of login state.
 export function initSnowfall({ document = globalThis.document, window = globalThis.window,
     fetch = globalThis.fetch } = {}) {
     const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
@@ -19,6 +19,20 @@ export function initSnowfall({ document = globalThis.document, window = globalTh
         layer = document.createElement('div');
         layer.className = 'site-snowfall';
         layer.setAttribute('aria-hidden', 'true');
+        const garland = document.createElement('div');
+        garland.className = 'site-garland';
+        // Fixed spacing lets CSS clip extra bulbs on narrow screens after resize.
+        const bulbCount = Math.max(8, Math.ceil(window.innerWidth / 52));
+        for (let index = 0; index < bulbCount; index += 1) {
+            const segment = document.createElement('span');
+            segment.className = 'site-garland__segment';
+            const bulb = document.createElement('span');
+            bulb.className = 'site-garland__bulb';
+            bulb.style.setProperty('--bulb-delay', `${-(index % 7) * 0.65}s`);
+            segment.appendChild(bulb);
+            garland.appendChild(segment);
+        }
+        layer.appendChild(garland);
         const count = Math.min(42, Math.max(18, Math.round(window.innerWidth / 32)));
         for (let index = 0; index < count; index += 1) {
             const flake = document.createElement('span');

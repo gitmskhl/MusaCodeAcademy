@@ -29,7 +29,61 @@
     to { transform: translate3d(var(--snow-drift), calc(100vh + 40px), 0) rotate(180deg); }
 }
 
+/* Keep the whole garland inside the empty strip above header text and controls. */
+.site-garland {
+    position: absolute;
+    inset: 0 0 auto;
+    display: flex;
+    height: 18px;
+    overflow: hidden;
+    pointer-events: none;
+}
+
+.site-garland__segment {
+    position: relative;
+    flex: 1 0 42px;
+    height: 5px;
+    box-sizing: border-box;
+    border-bottom: 1px solid #567260;
+    border-radius: 0 0 50% 50%;
+    color: #e75c72;
+}
+
+.site-garland__segment:nth-child(5n + 2) { color: #e7af36; }
+.site-garland__segment:nth-child(5n + 3) { color: #3dbb91; }
+.site-garland__segment:nth-child(5n + 4) { color: #569fea; }
+.site-garland__segment:nth-child(5n + 5) { color: #b47bea; }
+
+.site-garland__bulb {
+    position: absolute;
+    top: 5px;
+    left: calc(50% - 3px);
+    width: 6px;
+    height: 9px;
+    border-radius: 40% 40% 50% 50%;
+    background: currentColor;
+    box-shadow: 0 0 6px currentColor;
+    opacity: 0.75;
+    animation: site-garland-glow 3.6s var(--bulb-delay) ease-in-out infinite alternate;
+}
+
+.site-garland__bulb::before {
+    content: '';
+    position: absolute;
+    top: -2px;
+    left: 1px;
+    width: 4px;
+    height: 3px;
+    border-radius: 1px;
+    background: #567260;
+}
+
+@keyframes site-garland-glow {
+    from { opacity: 0.35; }
+    to { opacity: 1; }
+}
+
 @media (prefers-reduced-motion: reduce), print {
     .site-snowfall { display: none; }
-    .site-snowfall__flake { animation: none; }
+    .site-snowfall__flake, .site-garland__bulb { animation: none; }
 }
