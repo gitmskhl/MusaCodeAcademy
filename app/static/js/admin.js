@@ -1,6 +1,7 @@
 import { normalizeKinescopeEmbedUrl } from './step-renderer/block-renderers/video-renderer.js';
 import { initDatabaseExport } from './admin-database-export.js';
 import { initCourseIconUpload } from './course-icon-upload.js';
+import { initSiteSettings } from './admin-site-settings.js';
 
 (function () {
     const TOKEN_KEY = 'musa_code_academy_token';
@@ -941,6 +942,7 @@ import { initCourseIconUpload } from './course-icon-upload.js';
             }
 
             initDatabaseExport();
+            void initSiteSettings();
 
             if (state.courseList) {
                 await loadCourses();

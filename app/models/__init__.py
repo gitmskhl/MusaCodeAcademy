@@ -16,3 +16,4 @@ from .ai_hint_usage import AIHintUsage, AIModelHintUsage
 from .homework import Homework
 from .notification import Notification
 from .auto_homework import AutoHomeworkSchedule
+from .site_settings import SiteSettings

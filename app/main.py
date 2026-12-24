@@ -31,6 +31,7 @@ from app.api.routers import (
 from app.core.database import engine
 from app.api.routers.admin import router as admin_router
 from app.api.routers.notification import router as notification_router
+from app.api.routers.site_settings import router as site_settings_router
 from app.core.redis import redis
 from app.models import Base
 from app.services.auto_homework import run_auto_homework
@@ -145,6 +146,7 @@ app.include_router(
 
 app.include_router(admin_router, prefix="/api/admin", tags=["admin"])
 app.include_router(notification_router, prefix="/api", tags=["notifications", "homework"])
+app.include_router(site_settings_router, prefix="/api", tags=["site settings"])
 app.include_router(pagesRouter)
 
 

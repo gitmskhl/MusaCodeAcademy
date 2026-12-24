@@ -200,7 +200,8 @@ button {
     justify-content: space-between;
 }
 
-.database-backup {
+.database-backup,
+.section-block.site-atmosphere {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
@@ -208,16 +209,24 @@ button {
     margin-bottom: 16px;
 }
 
-.database-backup > div {
+.database-backup > div,
+.site-atmosphere > div {
     flex: 1 1 300px;
 }
 
-.database-backup h2 {
+.database-backup h2,
+.site-atmosphere h2 {
     margin-bottom: 8px;
 }
 
-.database-backup [role="status"] {
+.database-backup [role="status"],
+.site-atmosphere [role="status"] {
     flex-basis: 100%;
+}
+
+.site-atmosphere [data-snow-status] {
+    flex-shrink: 0;
+    max-width: none;
 }
 
 h1,

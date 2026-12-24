@@ -22,6 +22,8 @@ from app.schemas.auto_homework import AutoHomeworkMove, AutoHomeworkNavigation, 
 from app.services import auto_homework
 from app.services.database_backup import DatabaseBackupResponse, create_database_backup
 from app.core.config import settings
+from app.schemas.site_settings import SiteSettingsRead, SiteSettingsUpdate
+from app.services import site_settings
 
 router = APIRouter(dependencies=[Depends(require_role(UserRole.ADMIN))])
 Page = Annotated[int, Query(ge=1, le=1_000_000)]
@@ -29,6 +31,12 @@ PageSize = Annotated[int, Query(ge=1, le=100)]
 OptionalId = Annotated[int | None, Query(gt=0, le=2_147_483_647)]
 RecordId = Annotated[int, Path(gt=0, le=2_147_483_647)]
 Search = Annotated[str | None, Query(max_length=255)]
+
+
+@router.put("/site-settings", response_model=SiteSettingsRead)
+async def update_site_settings(data: SiteSettingsUpdate, db: DBSession, response: Response):
+    response.headers["Cache-Control"] = "no-store"
+    return await site_settings.update_settings(db, data)
 
 
 @router.get("/notification-recipients", response_model=StudentOptionPage)
